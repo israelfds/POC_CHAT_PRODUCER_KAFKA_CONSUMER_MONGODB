@@ -6,4 +6,4 @@ pydantic
 pydantic-settings
 requests
 httpx
-mcp
+mcp[cli]

@@ -69,6 +69,7 @@ services:
   # Optional: Run MCP Server in Docker as well
   mcp:
     build: ./mcp-server
+    command: tail -f /dev/null
     environment:
       - API_URL=http://api:8000
     networks:

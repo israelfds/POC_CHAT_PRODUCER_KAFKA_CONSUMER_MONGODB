@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+motor>=3.3.0
+aiokafka>=0.10.0
+pydantic
+pydantic-settings
+requests
+httpx
+mcp

@@ -116,6 +116,33 @@ async def get_resource(resource_id: str):
     raise HTTPException(status_code=404, detail="Recurso não encontrado")
 
 # -----------------------------------------------------------------------------
+# Endpoints de Ação no Recurso (Novidade)
+# -----------------------------------------------------------------------------
+
+@app.post("/resource/{resource_id}/reboot")
+async def reboot_resource(resource_id: str):
+    """
+    Simula uma ação de Restart/Reboot no equipamento.
+    Essa ação é direta (síncrona para simplificação) mas simula um delay de rede.
+    """
+    print(f">>> Recebido comando de REBOOT para {resource_id}")
+    
+    # 1. Validação simples: o recurso existe?
+    # (Reaproveitamos logica de mock para simplificar)
+    if resource_id != "ONT-XYZ":
+         raise HTTPException(status_code=404, detail="Recurso não encontrado para reboot")
+
+    # 2. Simula tempo de execução do comando no equipamento
+    await asyncio.sleep(2)
+    
+    print(f">>> REBOOT do {resource_id} realizado com sucesso.")
+    
+    return {
+        "status": "success", 
+        "message": f"Comando de reboot enviado para {resource_id}. Aguarde 2 minutos para estabilização."
+    }
+
+# -----------------------------------------------------------------------------
 # Endpoints de Diagnóstico (Execução de Testes)
 # -----------------------------------------------------------------------------
 
@@ -182,3 +209,36 @@ async def list_service_tests(
         results.append(ServiceTest(**doc))
     
     return results
+
+@app.get("/serviceDiagnostics/history")
+async def get_test_history(service_id: str = Query(..., alias="service_id"), limit: int = 5):
+    """
+    Endpoint Especial: Histórico de Sinais.
+    Retorna os últimos N testes concluídos para análise de tendência (degradação).
+    """
+    mongo_db = get_database()
+    
+    # Busca testes concluídos, ordenados por data (decrescente)
+    cursor = mongo_db["service_test"].find(
+        {"relatedService.id": service_id, "state": "completed"}
+    ).sort("endDateTime", -1).limit(limit)
+    
+    history = []
+    async for doc in cursor:
+        # Extrai apenas o valor do sinal óptico para simplificar a análise da IA
+        measure_val = "N/A"
+        if "testMeasure" in doc:
+             for m in doc["testMeasure"]:
+                 if m["metricName"] == "Sinal_Optico":
+                     measure_val = m["value"]["value"]
+        
+        history.append({
+            "date": doc.get("endDateTime"),
+            "signal_optical": measure_val
+        })
+        
+    return {
+        "service_id": service_id,
+        "history_count": len(history),
+        "data": history
+    }

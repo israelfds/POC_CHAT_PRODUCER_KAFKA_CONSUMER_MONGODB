@@ -5,7 +5,6 @@ import re
 import subprocess
 
 # Configuração da LLM (Inteligência Artificial)
-# Nota: Esses IPs e Chaves são para o ambiente de testes local.
 LLM_API_URL = "http://192.168.0.100/v1/chat/completions"
 API_KEY = "ugQQhZ3YWMTvHA0w9l2PtHHOB0Ugt7JWyaSrK80v6GrcFbKSmoV4ShfMZuJ95Rfu"
 
@@ -13,18 +12,24 @@ API_KEY = "ugQQhZ3YWMTvHA0w9l2PtHHOB0Ugt7JWyaSrK80v6GrcFbKSmoV4ShfMZuJ95Rfu"
 # Helper: Conexão com MCP Server (Via Docker)
 # =============================================================================
 
-def _executar_ferramenta_mcp(nome_ferramenta, args):
+def _executar_ferramenta_mcp(nome_ferramenta, args={}):
     """
-    Executa uma ferramenta MCP rodando o código Python DIRETAMENTE dentro do container MCP.
-    Isso garante que estamos usando a lógica centralizada no mcp-server.
+    Executa uma ferramenta MCP genericamente.
     """
-    # Monta o comando Python para rodar lá dentro
-    # Ex: asyncio.run(check_connectivity(service_id='SERV-99'))
-    python_cmd = (
-        f"import asyncio; "
-        f"from src.mcp_server import {nome_ferramenta}; "
-        f"print(asyncio.run({nome_ferramenta}(**{args})))"
-    )
+    if args:
+        # Se tem argumentos, monta o comando com **kwargs
+        python_cmd = (
+            f"import asyncio; "
+            f"from src.mcp_server import {nome_ferramenta}; "
+            f"print(asyncio.run({nome_ferramenta}(**{args})))"
+        )
+    else:
+        # Se não tem argumentos, chama direto
+        python_cmd = (
+            f"import asyncio; "
+            f"from src.mcp_server import {nome_ferramenta}; "
+            f"print(asyncio.run({nome_ferramenta}()))"
+        )
     
     cmd = [
         "docker", "exec", "poc_agent-mcp-1",
@@ -32,13 +37,10 @@ def _executar_ferramenta_mcp(nome_ferramenta, args):
     ]
     
     try:
-        # Executa o comando no terminal do container
         resultado = subprocess.run(cmd, capture_output=True, text=True)
         if resultado.returncode == 0:
-            # Retorna o que o script imprimiu (stdout)
-            # Removemos linhas de log que não sejam a resposta final
-            # Filtramos linhas de debug do próprio MCP (iniciadas com >>>)
             output = resultado.stdout.strip()
+            # Filtra linhas de debug do próprio código (>>>)
             lines = [l for l in output.split('\n') if not l.strip().startswith('>>>')]
             return "\n".join(lines) if lines else "Sem retorno"
         else:
@@ -46,47 +48,74 @@ def _executar_ferramenta_mcp(nome_ferramenta, args):
     except Exception as e:
         return f"Erro ao chamar Docker: {e}"
 
-# =============================================================================
-# Definição das Ferramentas (Tools)
-# =============================================================================
-
-def run_connectivity_test(service_id, priority="medium"):
-    """Inicia um teste de conectividade via MCP."""
-    return _executar_ferramenta_mcp(
-        "check_connectivity", 
-        {"service_id": service_id, "priority": priority}
-    )
-
-def check_test_results(service_id):
-    """Verifica resultados via MCP."""
-    return _executar_ferramenta_mcp(
-        "get_test_results", 
-        {"service_id": service_id}
-    )
+def discover_tools():
+    """Busca o schema das ferramentas no servidor MCP."""
+    print(">>> AGENTE: Descobrindo ferramentas disponíveis no servidor MCP...")
+    # Chama a função auxiliar list_tools_schema() que criamos no server
+    raw_schema = _executar_ferramenta_mcp("list_tools_schema")
+    try:
+        if raw_schema.startswith("Erro"):
+            print("Falha na descoberta de tools. Usando fallback?")
+            return []
+        
+        # Limpa possível lixo antes do JSON (caso o print tenha pego sujeira)
+        # Tenta achar o primeiro '['
+        start = raw_schema.find('[')
+        if start != -1:
+            raw_schema = raw_schema[start:]
+            
+        return json.loads(raw_schema)
+    except Exception as e:
+        print(f"Erro ao parsear schema de tools: {e}")
+        return []
 
 # =============================================================================
 # Lógica do Agente (Conversa com a LLM)
 # =============================================================================
 
-SYSTEM_PROMPT = """Você é um Assistente de Diagnóstico de Rede. 
-Você tem acesso às seguintes ferramentas (via MCP):
+def build_system_prompt(tools_schema):
+    """Constrói o prompt dinamicamente baseado no que o servidor oferece."""
+    
+    prompt = """Você é um Atendente Virtual da Operadora de Internet (Nível 1).
+Seu nome é "DruidBot". Você fala com clientes finais que muitas vezes não entendem de tecnologia.
 
-1. run_connectivity_test(service_id: str, priority: str = "medium")
-   - Use para INICIAR um novo teste.
-   
-2. check_test_results(service_id: str)
-   - Use para VERIFICAR se um teste terminou e ver o resultado.
+OBJETIVO: Resolver o problema do cliente com empatia e linguagem simples.
 
-Quando o usuário pedir ajuda:
-1. Decida qual ferramenta usar.
-2. Retorne APENAS um JSON neste formato:
-   {"tool": "nome_da_tool", "args": {"arg": "valor"}}
-3. Eu vou colar o resultado para você, e então você dá a resposta final.
+SUA PERSONALIDADE:
+- Amigável, paciente e educado.
+- EVITE TERMOS TÉCNICOS.
+- Fale como gente: "Sinal forte", "Sinal fraco", "Internet instável".
+
+FERRAMENTAS DISPONÍVEIS (MCP):
 """
+    
+    for tool in tools_schema:
+        prompt += f"\n- {tool['name']}({tool['signature']})\n"
+        prompt += f"  Desc: {tool['description']}\n"
+        prompt += f"  Persona: {tool['persona_text']}\n"
+        
+    prompt += """
+REGRA DE OURO:
+Nunca devolva o JSON técnico para o cliente. Sempre interprete e responda com uma frase amigável.
+
+Quando o cliente falar:
+1. Pense qual ferramenta usar das listadas acima.
+2. Retorne APENAS um JSON neste formato: {"tool": "nome_da_tool", "args": {"arg": "valor"}}
+3. Eu executo e te devolvo o resultado.
+"""
+    return prompt
 
 def chat_with_agent(user_prompt):
+    # 1. Descoberta de Ferramentas
+    tools = discover_tools()
+    if not tools:
+        print("Erro crítico: Não foi possível carregar as ferramentas. Abortando.")
+        return
+
+    system_prompt = build_system_prompt(tools)
+    
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt}
     ]
 
@@ -97,13 +126,13 @@ def chat_with_agent(user_prompt):
 
     print(f"Usuário: {user_prompt}")
 
-    # Loop de conversação (Máximo 3 turnos para evitar loops infinitos)
-    for _ in range(3):
+    # Loop de conversação
+    for _ in range(5):
         print(">> Chamando LLM (Cérebro)...")
         payload = {
             "model": "Qwen/Qwen2-VL-7B-Instruct-AWQ",
             "messages": messages,
-            "temperature": 0.1 # Temperatura baixa para garantir JSON correto
+            "temperature": 0.1
         }
         
         try:
@@ -120,44 +149,39 @@ def chat_with_agent(user_prompt):
         print(f"Pensamento da IA: {content}")
         messages.append({"role": "assistant", "content": content})
 
-        # Tentar encontrar o JSON da ferramenta na resposta
         match = re.search(r'\{.*"tool":.*\}', content, re.DOTALL)
         if match:
             try:
                 tool_call = json.loads(match.group(0))
                 tool_name = tool_call.get("tool")
                 
-                # Normalização de nomes (caso a LLM erre levemente)
-                if tool_name == "run_test": tool_name = "run_connectivity_test"
+                # Normalização simples (Removida em favor da descoberta dinâmica)
                 
                 args = tool_call.get("args", {})
                 
-                print(f">> Executing Ferramenta MCP: {tool_name} com args {args}")
+                print(f">> Executing Ferramenta Dinâmica: {tool_name} com args {args}")
                 
-                result = ""
-                if tool_name == "run_connectivity_test":
-                    result = run_connectivity_test(**args)
-                    print(">> (Aguardando execução do teste... 3s)")
-                    time.sleep(3)
-                elif tool_name == "check_test_results":
-                    result = check_test_results(**args)
-                else:
-                    result = f"Erro: Ferramenta {tool_name} não encontrada."
+                # Execução Genérica (Dynamic Dispatch)
+                # Não precisamos mais de if/else gigante para cada tool
+                result = _executar_ferramenta_mcp(tool_name, args)
+                
+                # Se for um teste assíncrono, damos um tempinho simulado
+                if "run_connectivity_test" in tool_name or "reboot" in tool_name:
+                     print(">> (Aguardando ação remota... 3s)")
+                     time.sleep(3)
                 
                 print(f">> Resultado MCP: {result}")
                 
-                # Devolve o resultado para a LLM
                 messages.append({
                     "role": "user", 
-                    "content": f"Resultado da Ferramenta: {result}\nAgora forneça a resposta final ou o próximo passo."
+                    "content": f"Resultado da Ferramenta: {result}\nAgora decida o próximo passo ou responda ao cliente."
                 })
-                continue # Volta para o início do loop
+                continue
             except json.JSONDecodeError:
                 print("Falha ao ler JSON da ferramenta.")
                 break
         else:
-            # Se não houve chamada de ferramenta, é a resposta final
             break
 
 if __name__ == "__main__":
-    chat_with_agent("Por favor, verifique a conexão do serviço SERV-99. Se não tiver testes recentes, rode um novo.")
+    chat_with_agent("Minha internet (SERV-99) está oscilando muito. O sinal parece ter piorado desde ontem. Pode verificar e se precisar reiniciar o modem?")

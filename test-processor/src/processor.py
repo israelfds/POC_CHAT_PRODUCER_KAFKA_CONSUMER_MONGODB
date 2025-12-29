@@ -49,16 +49,31 @@ async def _buscar_dados_inventario(related_service_id: str):
 async def _executar_teste_simulado():
     """
     Simula a execução física de um teste na rede (ex: ping, perda óptica).
-    Na vida real, aqui conectaríamos via SSH/banco no equipamento.
+    Lê o estado da 'simulation_state' no Mongo para decidir o valor.
     """
     print(">>> [Hardware] Iniciando medição de sinal óptico...")
     await asyncio.sleep(2) # Simula o tempo de comando
+
+    # Ler estado da simulação
+    mongo_db = get_database()
+    sim_config = await mongo_db["simulation_state"].find_one({"_id": "sim_config"})
+    
+    is_broken = False
+    if sim_config and "is_broken" in sim_config:
+        is_broken = sim_config["is_broken"]
+    
+    if is_broken:
+        valor_dbm = "-32.0"
+        print(">>> [Simulação] Estado QUEBRADO detectado. Gerando sinal ruim.")
+    else:
+        valor_dbm = "-22.5"
+        print(">>> [Simulação] Estado NORMAL detectado. Gerando sinal bom.")
     
     # Gera um valor simulado
     return TestMeasure(
         metricName="Sinal_Optico",
         unitOfMeasure="dBm",
-        value=MeasureValue(value="-22.5", valueType="float"),
+        value=MeasureValue(value=valor_dbm, valueType="float"),
         ruleViolation=[]
     )
 
@@ -165,5 +180,15 @@ async def consume():
         await consumer.stop()
         await db.close()
 
+async def consume_with_retry():
+    """Wrapper para tentar conectar no Kafka persistentemente."""
+    while True:
+        try:
+             await consume()
+             break # Se sair do consume (sem erro, o que é raro no loop infinito), encerra.
+        except Exception as e:
+             print(f"ERRO: Falha ao conectar no Kafka ({e}). Tentando novamente em 5s...")
+             await asyncio.sleep(5)
+
 if __name__ == "__main__":
-    asyncio.run(consume())
+    asyncio.run(consume_with_retry())

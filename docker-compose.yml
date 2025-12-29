@@ -39,7 +39,10 @@ services:
   # --- Microservices ---
 
   api:
-    build: ./ingestion-api
+    build: 
+      context: ./ingestion-api
+      args:
+        AZURE_PAT: ${AZURE_PAT}
     command: uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload
     ports:
       - "8000:8000"
@@ -63,6 +66,19 @@ services:
       - kafka
       - mongodb
       - api
+    networks:
+      - poc-network
+      
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    ports:
+      - "8081:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+    depends_on:
+      - kafka
     networks:
       - poc-network
       

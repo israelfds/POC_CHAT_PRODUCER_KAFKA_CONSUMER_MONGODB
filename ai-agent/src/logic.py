@@ -1,7 +1,11 @@
 import re
 
-def inject_service_id(args):
+def inject_service_id(args, tool_name=None):
     """Fallback de segurança: Injeta service_id se a IA esquecer."""
+    # Não injetar em ferramentas que não usam service_id
+    if tool_name == "wait":
+        return args
+
     if "service_id" not in args:
         print(">> AVISO: Injetando service_id='SERV-99' automaticamente.")
         args["service_id"] = "SERV-99"

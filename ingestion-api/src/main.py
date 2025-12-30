@@ -37,13 +37,24 @@ async def startup_event():
     
     # 2. Conectar ao Kafka
     # Armazenamos o producer no state do app para acesso global seguro
-    try:
-        producer = AIOKafkaProducer(bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS)
-        await producer.start()
-        app.state.producer = producer
-        print(">>> Kafka Conectado com Sucesso!")
-    except Exception as e:
-        print(f"ATENÇÃO: Não foi possível conectar ao Kafka. Erro: {e}")
+    retries = 0
+    max_retries = 10
+    
+    while retries < max_retries:
+        try:
+            print(f">>> Tentando conectar ao Kafka (Tentativa {retries+1}/{max_retries})...")
+            producer = AIOKafkaProducer(bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS)
+            await producer.start()
+            app.state.producer = producer
+            print(">>> Kafka Conectado com Sucesso!")
+            break
+        except Exception as e:
+            print(f"ATENÇÃO: Falha ao conectar ao Kafka: {e}")
+            retries += 1
+            await asyncio.sleep(2)
+    
+    if retries == max_retries:
+        print(">>> ERRO CRÍTICO: Não foi possível conectar ao Kafka após várias tentativas.")
         app.state.producer = None
     
     # 3. Criar Dados Iniciais (Seed)

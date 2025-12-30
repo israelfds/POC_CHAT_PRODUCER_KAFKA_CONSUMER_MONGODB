@@ -62,8 +62,7 @@ async def check_connectivity(service_id: str, priority: str = "medium") -> str:
 @mcp.tool()
 async def get_test_results(service_id: str) -> str:
     """
-    Busca resultados de testes JÁ CONCLUÍDOS para um serviço.
-    Use esta ferramenta para saber se um teste terminou e qual foi o resultado.
+    Busca resultados de testes JÁ CONCLUÍDOS ou em ANDAMENTO para um serviço.
     
     Args:
         service_id: O ID do serviço a consultar.
@@ -73,7 +72,7 @@ async def get_test_results(service_id: str) -> str:
     url = f"{API_URL}/serviceDiagnostics"
     params = {
         "relatedService.id": service_id,
-        "state": "completed"
+        # REMOVIDO FILTRO "state": "completed" para ver todos
     }
     
     async with httpx.AsyncClient() as client:
@@ -83,10 +82,15 @@ async def get_test_results(service_id: str) -> str:
             if resp.status_code == 200:
                 data = resp.json()
                 if not data:
-                    return f"Nenhum teste concluído encontrado para o Serviço {service_id}."
+                    return f"Nenhum teste encontrado para o Serviço {service_id}."
                 
                 # Pega o último resultado da lista (o mais recente)
                 latest = data[-1]
+                state = latest.get("state", "unknown")
+                
+                if state not in ["completed", "failed"]:
+                    return f"Teste ID: {latest['id']} está com status: {state}. Por favor, AGUARDE o término."
+
                 measures = latest.get("testMeasure", [])
                 
                 # Formata a string de resposta para a IA entender fácil
@@ -185,6 +189,19 @@ async def analyze_signal_history(service_id: str) -> str:
         except Exception as e:
             return f"Erro de conexão: {e}"
 
+@mcp.tool()
+async def wait(seconds: int) -> str:
+    """
+    Pausa a execução por um determinado tempo.
+    Use isso APÓS solicitar um teste ou reboot, para dar tempo de processar.
+    
+    Args:
+        seconds: Tempo em segundos para esperar (recomenda-se 5 a 10 para testes).
+    """
+    print(f">>> [MCP] Aguardando {seconds} segundos...")
+    await asyncio.sleep(seconds)
+    return f"Aguardei {seconds} segundos."
+
 # =============================================================================
 # Helper de Metadados (Para Descoberta Dinâmica)
 # =============================================================================
@@ -206,8 +223,8 @@ async def list_tools_schema() -> str:
         {
             "name": "get_test_results",
             "signature": "service_id: str",
-            "description": "Ver resultados técnicos detalhados.",
-            "persona_text": "Traduzir o resultado técnico para linguagem simples (ex: -22dBm = Bom)."
+            "description": "Ver resultados (Concluídos ou Pendentes).",
+            "persona_text": "Traduzir o resultado técnico para linguagem simples"
         },
         {
             "name": "analyze_signal_history",
@@ -220,6 +237,12 @@ async def list_tools_schema() -> str:
             "signature": "service_id: str",
             "description": "Reiniciar o equipamento do cliente.",
             "persona_text": "Vou reiniciar seu modem remotamente. Isso leva uns 2 minutos."
+        },
+        {
+            "name": "wait",
+            "signature": "seconds: int",
+            "description": "Aguardar um tempo (usar após iniciar testes/reboot).",
+            "persona_text": "Vou aguardar um momento..."
         }
     ]
     return json.dumps(tools, indent=2, ensure_ascii=False)

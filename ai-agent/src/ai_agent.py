@@ -5,6 +5,11 @@ import re
 import argparse
 import asyncio
 import sys
+import os
+from dotenv import load_dotenv
+
+# Carregar variáveis de ambiente do arquivo .env
+load_dotenv()
 
 # Importação dos Módulos Refatorados
 from tools import discover_tools, _executar_ferramenta_mcp
@@ -13,8 +18,8 @@ from logic import inject_service_id, analyze_result_for_hardening
 from load_runner import run_load_test
 
 # Configuração da LLM (Inteligência Artificial)
-LLM_API_URL = "http://192.168.0.100/v1/chat/completions"
-API_KEY = "ugQQhZ3YWMTvHA0w9l2PtHHOB0Ugt7JWyaSrK80v6GrcFbKSmoV4ShfMZuJ95Rfu"
+LLM_API_URL = os.getenv("LLM_API_URL")
+API_KEY = os.getenv("API_KEY")
 
 def process_chat_message(messages):
     """
@@ -33,7 +38,8 @@ def process_chat_message(messages):
         payload = {
             "model": "Qwen/Qwen2-VL-7B-Instruct-AWQ",
             "messages": messages,
-            "temperature": 0.1
+            "temperature": 0.1,
+            "max_tokens": 512
         }
         
         try:
@@ -59,7 +65,7 @@ def process_chat_message(messages):
                 args = tool_call.get("args", {})
                 
                 # 1. Regra de Negócio: Injeção de ID
-                args = inject_service_id(args)
+                args = inject_service_id(args, tool_name=tool_name)
 
                 status_msg = f"Executando: {tool_name}..."
                 if "check" in tool_name: status_msg = "Verificando conectividade..."
@@ -72,7 +78,7 @@ def process_chat_message(messages):
                 # 2. Execução da Ferramenta
                 result = _executar_ferramenta_mcp(tool_name, args)
                 
-                if "run_connectivity_test" in tool_name or "reboot" in tool_name:
+                if "check_connectivity" in tool_name or "reboot" in tool_name:
                      print(">> (Aguardando ação remota... 3s)")
                      time.sleep(3)
 
